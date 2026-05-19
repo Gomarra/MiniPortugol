@@ -199,3 +199,4 @@ cython_debug/
 # Miniportugol compiler stuff
 exemplos/*.dot
 exemplos/*.svg
+exemplos/*.ll
