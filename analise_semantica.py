@@ -109,6 +109,21 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
                     current_type = "ERRO_TIPO"
                     break
                 if op_text in ['*', '/']:
+
+                    # Verificação de divisão por zero
+                    if op_text == '/':
+                        if right_operand_ctx.getText() == "0":
+                            msg = "Divisão por zero detectada."
+                            self.erro_handler.registrar_erro(
+                                "Analisador Semântico",
+                                op_node.symbol.line,
+                                op_node.symbol.column + 1,
+                                msg,
+                                "SEMANTICO"
+                            )
+                            current_type = "ERRO_TIPO"
+                            break
+
                     if current_type == "NUMERO" and right_operand_type == "NUMERO":
                         current_type = "NUMERO"
                     else:
