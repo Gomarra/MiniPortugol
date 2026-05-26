@@ -1,6 +1,5 @@
 # analise_semantica.py
 import logging
-import sys # Importar sys para print de depuração
 from antlr4 import ParseTreeWalker
 from miniportugolParser import miniportugolParser
 from miniportugolListener import miniportugolListener
@@ -15,11 +14,17 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
         self.variaveis_declaradas_globalmente = set()
         self.ast_anotada = None
 
-    def _registrar_variavel_declarada(self, nome_var: str, tipo_var: str, rule_node_ctx):
-        id_node_symbol = None
-        if hasattr(rule_node_ctx, 'ID') and callable(rule_node_ctx.ID) and rule_node_ctx.ID():
-            id_node_symbol = rule_node_ctx.ID().getSymbol()
-        
+    def _registrar_variavel_declarada(self, nome_var: str, tipo_var: str, rule_node_ctx, id_symbol=None):
+        id_node_symbol = id_symbol
+        if id_node_symbol is None and hasattr(rule_node_ctx, 'getSymbol'):
+            id_node_symbol = rule_node_ctx.getSymbol()
+        if id_node_symbol is None and hasattr(rule_node_ctx, 'ID') and callable(rule_node_ctx.ID):
+            ids = rule_node_ctx.ID()
+            if isinstance(ids, list):
+                id_node_symbol = ids[0].getSymbol() if ids else None
+            elif ids:
+                id_node_symbol = ids.getSymbol()
+
         line = id_node_symbol.line if id_node_symbol else rule_node_ctx.start.line
         column = (id_node_symbol.column + 1) if id_node_symbol else (rule_node_ctx.start.column + 1)
 
@@ -48,18 +53,53 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
         self.logger.info(f"Variável '{nome_var}' (tipo: {var_info['type_name']}) usada na linha {line}, coluna {column}.")
         return var_info["type_name"]
 
+    def _mapear_tipo_declaracao(self, tipo_decl: str) -> str:
+        if tipo_decl == "INT":
+            return "NUMERO"
+        if tipo_decl == "String":
+            return "STRING"
+        return "ERRO_TIPO"
+
+    def exitDeclaracao_variavel(self, ctx: miniportugolParser.Declaracao_variavelContext):
+        tipo_decl = ctx.tipos_variaveis().getText() if ctx.tipos_variaveis() else ""
+        tipo_var = self._mapear_tipo_declaracao(tipo_decl)
+        if tipo_var == "ERRO_TIPO":
+            self.erro_handler.registrar_erro(
+                "Analisador Semântico",
+                ctx.start.line,
+                ctx.start.column + 1,
+                f"Tipo de declaração inválido: '{tipo_decl}'.",
+                tipo_erro="SEMANTICO",
+            )
+            return
+
+        ids = ctx.ID()
+        if not isinstance(ids, list):
+            ids = [ids]
+
+        for id_token in ids:
+            nome_var = id_token.getText()
+            if nome_var in self.escopo_atual:
+                id_symbol = id_token.getSymbol()
+                self.erro_handler.registrar_erro(
+                    "Analisador Semântico",
+                    id_symbol.line,
+                    id_symbol.column + 1,
+                    f"Variável '{nome_var}' já foi declarada anteriormente.",
+                    tipo_erro="SEMANTICO",
+                )
+                continue
+            self._registrar_variavel_declarada(nome_var, tipo_var, ctx, id_token.getSymbol())
+
     def exitNUMERO(self, ctx: miniportugolParser.NUMEROContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitNUMERO para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         ctx.type_name = "NUMERO"
         self.logger.info(f"EXIT_NUMERO: ctx ID: {id(ctx)}, Texto: '{ctx.getText()}', Tipo definido: {ctx.type_name}")
 
     def exitSTRING(self, ctx: miniportugolParser.STRINGContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitSTRING para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         ctx.type_name = "STRING"
         self.logger.info(f"EXIT_STRING: ctx ID: {id(ctx)}, Texto: '{ctx.getText()}', Tipo definido: {ctx.type_name}")
 
     def exitVARIAVEL(self, ctx: miniportugolParser.VARIAVELContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitVARIAVEL para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         nome_var = ctx.ID().getText()
         id_symbol = ctx.ID().getSymbol()
         tipo_var = self._verificar_uso_variavel(nome_var, id_symbol)
@@ -69,7 +109,6 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
         self.logger.info(f"EXIT_VARIAVEL: ctx ID: {id(ctx)}, Texto: '{nome_var}', Tipo obtido: {ctx.type_name}")
 
     def exitPARENTESES(self, ctx: miniportugolParser.PARENTESESContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitPARENTESES para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         self.logger.info(f"EXIT_PARENTESES: Entrando para '{ctx.getText()}'. ctx ID: {id(ctx)}.")
         inner_expr_ctx = ctx.expr()
         if hasattr(inner_expr_ctx, 'type_name'):
@@ -81,7 +120,6 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
         self.logger.info(f"EXIT_PARENTESES: Texto: '{ctx.getText()}', Tipo final: {ctx.type_name}")
 
     def exitTermo(self, ctx: miniportugolParser.TermoContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitTermo para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         self.logger.info(f"EXIT_TERM: Entrando para Termo '{ctx.getText()}'. ctx ID: {id(ctx)}.")
         current_type = "ERRO_TIPO"
         primeiro_fator = ctx.fator(0)
@@ -136,9 +174,6 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
 
 
     def exitExpr(self, ctx: miniportugolParser.ExprContext):
-        # Adiciona o print de depuração como a PRIMEIRA linha
-        print(f"DEBUG_PRINT_CALL: Entrando em exitExpr para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
-        # Restante da lógica como antes...
         self.logger.info(f"EXIT_EXPR: Entrando para Expr '{ctx.getText()}'. ctx ID: {id(ctx)}.")
         current_type = "ERRO_TIPO"
         primeiro_termo = ctx.termo(0)
@@ -165,7 +200,6 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
 
     # --- Métodos de Statement ---
     def exitComando_definir(self, ctx: miniportugolParser.Comando_definirContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitComando_definir para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         ids = ctx.ID()
         if not isinstance(ids, list):
             ids = [ids]
@@ -176,24 +210,40 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
             exprs = [exprs]
         for i, id_token in enumerate(ids):
             nome_var = id_token.getText()
+            id_symbol = id_token.getSymbol()
             expr_node = exprs[i] if i < len(exprs) else None
             tipo_expr = expr_node.type_name if expr_node is not None and hasattr(expr_node, 'type_name') else "ERRO_TIPO"
             self.logger.info(f"Analisando semanticamente: DEFINIR {nome_var} = [expr tipo: {tipo_expr}]")
             if tipo_expr.startswith("ERRO_"):
                 if expr_node is not None:
                     self.erro_handler.registrar_erro("Analisador Semântico", expr_node.start.line, expr_node.start.column + 1, f"Expressão no lado direito de DEFINIR para '{nome_var}' contém erro de tipo ou tipo não pôde ser determinado.", "SEMANTICO")
-                self._registrar_variavel_declarada(nome_var, "ERRO_TIPO", ctx)
                 continue
-            if nome_var in self.escopo_atual:
-                self.logger.info(f"Variável '{nome_var}' está sendo reatribuída. Tipo anterior: {self.escopo_atual[nome_var]['type_name']}, Novo tipo da expressão: {tipo_expr}.")
-                self.escopo_atual[nome_var]['type_name'] = tipo_expr
-            else:
-                self._registrar_variavel_declarada(nome_var, tipo_expr, ctx)
-            if nome_var in self.escopo_atual:
-                self.escopo_atual[nome_var]["usada_como_alvo"] = True
+
+            if nome_var not in self.escopo_atual:
+                self.erro_handler.registrar_erro(
+                    "Analisador Semântico",
+                    id_symbol.line,
+                    id_symbol.column + 1,
+                    f"Variável '{nome_var}' usada em atribuição antes de ser declarada. Declare-a com INT ou String antes de atribuir.",
+                    tipo_erro="SEMANTICO",
+                )
+                continue
+
+            tipo_esperado = self.escopo_atual[nome_var]['type_name']
+            if tipo_esperado != tipo_expr:
+                self.erro_handler.registrar_erro(
+                    "Analisador Semântico",
+                    id_symbol.line,
+                    id_symbol.column + 1,
+                    f"Atribuição incompatível para '{nome_var}': esperado {tipo_esperado}, obtido {tipo_expr}.",
+                    tipo_erro="SEMANTICO",
+                )
+                continue
+
+            self.logger.info(f"Variável '{nome_var}' está sendo reatribuída. Tipo mantido: {tipo_esperado}.")
+            self.escopo_atual[nome_var]["usada_como_alvo"] = True
 
     def exitComando_ler(self, ctx: miniportugolParser.Comando_lerContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitComando_ler para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         nome_var = ctx.ID().getText()
         tipo_input = "NUMERO"
         self.logger.info(f"Analisando semanticamente: LEIA {nome_var} (será tipo: {tipo_input})")
@@ -206,7 +256,6 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
             self.escopo_atual[nome_var]["usada_como_alvo"] = True
 
     def exitComando_escreva(self, ctx: miniportugolParser.Comando_escrevaContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitComando_escreva para '{ctx.getText() if ctx and hasattr(ctx, 'getText') else 'CTX_INVALIDO'}'", file=sys.stderr)
         self.logger.info(f"DEBUG_PRINT: Entrando em exitComando_escreva. Tipo do ctx: {type(ctx)}, ID do ctx: {id(ctx)}")
         expr_node = ctx.expr()
         if expr_node is None:
@@ -220,7 +269,6 @@ class miniportugolSemanticoListenerImpl(miniportugolListener):
             self.erro_handler.registrar_erro("Analisador Semântico", expr_node.start.line, expr_node.start.column + 1, f"Expressão '{expr_node.getText()}' no comando ESCREVA contém erro de tipo ou tipo não pôde ser determinado ({tipo_expr_item}).", "SEMANTICO")
 
     def exitProgram(self, ctx:miniportugolParser.ProgramContext):
-        print(f"DEBUG_PRINT_CALL: Entrando em exitProgram", file=sys.stderr)
         self.logger.info("--- Verificação Final Semântica ---")
         for nome_var, info_var in self.escopo_atual.items():
             if not info_var["usada"] and not info_var.get("usada_como_alvo", False):
