@@ -10,7 +10,7 @@ se(a < 1){
 }
 senao{
     se(b < 1){
-        escreva("Medidas inválidas");
+        escreva("Medidas inválidas caralho");
     }
     senao{
         se(c < 1){

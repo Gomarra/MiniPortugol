@@ -16,7 +16,7 @@ int main(void) {
     }
     else {
         if (b < 1) {
-            printf("Medidas inválidas");
+            printf("Medidas inválidas caralho");
         }
         else {
             if (c < 1) {
